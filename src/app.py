@@ -1725,7 +1725,7 @@ if st.session_state.current_view == "team":
         # Verifica se o time tem exatamente ou pelo menos 6 Pokémon
         team_count = len(st.session_state.team)
         
-        if team_count < 0:
+        if team_count < 6:
             st.warning(f"Seu time tem {team_count}/6 Pokémon. Adicione mais {6 - team_count} para desbloquear a Análise de Time e as Insígnias!")
             # Botão desativado visualmente ou impedido de avançar
             st.button("ANALISAR TIME E INSÍGNIAS (BLOQUEADO)", disabled=True, use_container_width=True)
