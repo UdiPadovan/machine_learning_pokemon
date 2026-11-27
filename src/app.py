@@ -25,10 +25,32 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-BASE_DIR = Path(__file__).resolve().parent.parent
+# Localiza os arquivos tanto quando este app.py está na raiz do projeto
+# quanto quando está dentro de uma subpasta (por exemplo, src/).
+APP_DIR = Path(__file__).resolve().parent
+PROJECT_DIR = APP_DIR.parent
+# Mantém o caminho-base original usado pelo restante da interface/assets.
+BASE_DIR = APP_DIR.parent.parent
 
-MODEL_PATH = BASE_DIR / "model" / "pokemon_model_v2.keras"
-CLASS_NAMES_PATH = BASE_DIR / "model" / "class_names.json"
+
+def find_project_file(filename):
+    candidates = [
+        APP_DIR / "model" / filename,
+        PROJECT_DIR / "model" / filename,
+        BASE_DIR / "model" / filename,
+        APP_DIR / filename,
+        PROJECT_DIR / filename,
+        BASE_DIR / filename,
+    ]
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    # Mantém um caminho previsível para que a mensagem de erro seja clara.
+    return APP_DIR / "model" / filename
+
+
+MODEL_PATH = find_project_file("pokemon_model_v2.keras")
+CLASS_NAMES_PATH = find_project_file("class_names.json")
 
 ICON_URL = "https://img.icons8.com/?size=100&id=45658&format=png&color=000000"
 
@@ -39,84 +61,110 @@ st.set_page_config(
     initial_sidebar_state="collapsed"
 )
 
-# Busca pelo fundo_floresta.jpg
+# Carregamento robusto dos fundos: procura nas pastas usuais do projeto,
+# inclusive quando o app.py é executado a partir de outra pasta ou no Windows.
+IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
+
+
+def _image_search_roots():
+    roots = []
+    for base in (APP_DIR, PROJECT_DIR, BASE_DIR, Path.cwd()):
+        for candidate in (
+            base,
+            base / "assets",
+            base / "assets" / "image",
+            base / "assets" / "images",
+            base / "image",
+            base / "images",
+            base / "img",
+            base / "static",
+            base / "static" / "images",
+        ):
+            try:
+                resolved = candidate.resolve()
+                if resolved not in roots and resolved.exists() and resolved.is_dir():
+                    roots.append(resolved)
+            except (OSError, RuntimeError):
+                continue
+    return roots
+
+
+def _find_background_file(filename):
+    """Busca o arquivo ignorando maiúsculas/minúsculas e a extensão."""
+    requested = Path(filename)
+    stem = requested.stem.casefold()
+    candidates = []
+    for root in _image_search_roots():
+        # Primeiro tenta o caminho exato, que é mais rápido.
+        exact = root / filename
+        if exact.is_file():
+            return exact
+        # Depois verifica variações de maiúsculas e extensões.
+        try:
+            for item in root.iterdir():
+                if item.is_file() and item.suffix.lower() in IMAGE_EXTENSIONS:
+                    if item.stem.casefold() == stem:
+                        candidates.append(item)
+        except (OSError, PermissionError):
+            pass
+    return candidates[0] if candidates else None
+
+
+def _image_data_uri(path):
+    if not path or not path.is_file():
+        return ""
+    mime = {".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+            ".png": "image/png", ".webp": "image/webp"}.get(path.suffix.lower(), "image/jpeg")
+    try:
+        encoded = base64.b64encode(path.read_bytes()).decode("ascii")
+        return f"data:{mime};base64,{encoded}"
+    except (OSError, PermissionError):
+        return ""
+
+
 def load_bg_base64():
-    possible_names = [
+    for name in (
         "fundo_floresta.jpg", "fundo_floresta.png", "fundo_floresta.jpeg",
-        "floresta_fundo.jpg", "floresta_FUNDO.jpg", "fundo_grama.jpg"
-    ]
-    possible_folders = [
-        BASE_DIR / "assets" / "image",
-        BASE_DIR / "assets",
-        Path(__file__).resolve().parent / "assets" / "image",
-        Path(__file__).resolve().parent / "assets"
-    ]
-    
-    for folder in possible_folders:
-        for name in possible_names:
-            path = folder / name
-            if path.exists():
-                with open(path, "rb") as img_file:
-                    encoded = base64.b64encode(img_file.read()).decode()
-                    ext = path.suffix.lower().replace(".", "")
-                    if ext == "jpg":
-                        ext = "jpeg"
-                    return f"data:image/{ext};base64,{encoded}"
-    
+        "fundo_floresta.webp", "floresta_fundo.jpg", "fundo_grama.jpg",
+    ):
+        path = _find_background_file(name)
+        if path:
+            data_uri = _image_data_uri(path)
+            if data_uri:
+                return data_uri
     return ""
+
 
 bg_css_url = load_bg_base64()
 
-# Fundos de acordo com os tipos da primeira geração
+# Fundos por tipo. São mantidos os nomes existentes; a busca também aceita
+# extensões diferentes e nomes com letras maiúsculas/minúsculas.
 TYPE_BACKGROUNDS = {
-    "ground": "fundo_caverna.jpg",
-    "rock": "fundo_caverna.jpg",
-
-    "poison": "fundo_cemiterio.jpg",
-    "psychic": "fundo_cemiterio.jpg",
+    "ground": "fundo_caverna.jpg", "rock": "fundo_caverna.jpg",
+    "poison": "fundo_cemiterio.jpg", "psychic": "fundo_cemiterio.jpg",
     "ghost": "fundo_cemiterio.jpg",
-
-    "flying": "fundo_ceu.jpg",
-    "electric": "fundo_ceu.jpg",
-
-    "fire": "fundo_deserto.jpg",
-    "dragon": "fundo_deserto.jpg",
-
-    "grass": "fundo_floresta.jpg",
-    "bug": "fundo_floresta.jpg",
-
-    "fighting": "fundo_luta.jpg",
-    "normal": "fundo_luta.jpg",
-
-    "water": "fundo_praia.jpg",
-    "ice": "fundo_praia.jpg"
+    "flying": "fundo_ceu.jpg", "electric": "fundo_ceu.jpg",
+    "fire": "fundo_deserto.jpg", "dragon": "fundo_deserto.jpg",
+    "grass": "fundo_floresta.jpg", "bug": "fundo_floresta.jpg",
+    "fighting": "fundo_luta.jpg", "normal": "fundo_luta.jpg",
+    "water": "fundo_praia.jpg", "ice": "fundo_praia.jpg",
 }
 
 
 def load_pokemon_background(types):
     selected_background = "fundo_floresta.jpg"
-
-    for pokemon_type in types:
-        if pokemon_type.lower() in TYPE_BACKGROUNDS:
-            selected_background = TYPE_BACKGROUNDS[pokemon_type.lower()]
+    for pokemon_type in (types or []):
+        if str(pokemon_type).lower() in TYPE_BACKGROUNDS:
+            selected_background = TYPE_BACKGROUNDS[str(pokemon_type).lower()]
             break
 
-    possible_folders = [
-        BASE_DIR / "assets" / "image",
-        BASE_DIR / "assets",
-        Path(__file__).resolve().parent / "assets" / "image",
-        Path(__file__).resolve().parent / "assets"
-    ]
-
-    for folder in possible_folders:
-        path = folder / selected_background
-
-        if path.exists():
-            with open(path, "rb") as img_file:
-                encoded = base64.b64encode(img_file.read()).decode()
-
-            return f"data:image/jpeg;base64,{encoded}"
-
+    path = _find_background_file(selected_background)
+    if path:
+        data_uri = _image_data_uri(path)
+        if data_uri:
+            return data_uri
+    # Se o fundo específico não existir, usa o fundo principal; se nenhum
+    # arquivo estiver disponível, o CSS da página continua com uma cor de base.
     return bg_css_url
 
 # Cores por Tipo
@@ -364,7 +412,7 @@ st.markdown(f"""
     html, body, .stAppViewContainer, .stApp {{
         margin: 0 !important;
         padding: 0 !important;
-        background-image: url('{bg_css_url}') !important;
+        background-image: {f"url('{bg_css_url}')" if bg_css_url else 'linear-gradient(135deg, #203a2d, #101820)'} !important;
         background-size: cover !important;
         background-position: center center !important;
         background-repeat: no-repeat !important;
@@ -635,13 +683,36 @@ st.markdown(f"""
 
 @st.cache_resource
 def load_model():
-    return keras.models.load_model(str(MODEL_PATH))
+    if not MODEL_PATH.is_file():
+        raise FileNotFoundError(
+            f"Não encontrei o modelo em: {MODEL_PATH}. Coloque "
+            "pokemon_model_v2.keras na pasta model do projeto."
+        )
+    # O modelo salvo já contém o pré-processamento dos pixels e a camada softmax.
+    return keras.models.load_model(str(MODEL_PATH), compile=False)
 
 
 @st.cache_data
 def load_class_names():
+    if not CLASS_NAMES_PATH.is_file():
+        raise FileNotFoundError(
+            f"Não encontrei {CLASS_NAMES_PATH}. O arquivo class_names.json "
+            "precisa conter os 151 nomes na MESMA ordem usada no treinamento. "
+            "Não é seguro adivinhar essa ordem, pois isso pode exibir o Pokémon errado."
+        )
     with open(CLASS_NAMES_PATH, "r", encoding="utf-8") as f:
-        return json.load(f)
+        names = json.load(f)
+
+    if isinstance(names, dict):
+        # Aceita mapeamentos como {"0": "bulbasaur", ...}, mantendo a ordem dos índices.
+        try:
+            names = [names[str(i)] for i in range(len(names))]
+        except (KeyError, TypeError):
+            raise ValueError("class_names.json precisa ser uma lista ou um dicionário indexado de 0 a 150.")
+
+    if not isinstance(names, list) or len(names) != 151 or not all(isinstance(n, str) for n in names):
+        raise ValueError("class_names.json precisa conter exatamente 151 nomes de classe em formato de lista.")
+    return names
 
 
 def clean_pokemon_name(raw_name):
@@ -763,46 +834,116 @@ except Exception as e:
 # PREDIÇÃO DA IA
 # ============================================================
  
-def crop_center_square(image):
-    width, height = image.size
-    size = min(width, height)
-    left = (width - size) // 2
-    top = (height - size) // 2
-    return image.crop((left, top, left + size, top + size))
-
-
-
 def prepare_image(image):
+    """Prepara a imagem de entrada de acordo com o pré-processamento do treino.
+
+    O treinamento com image_dataset_from_directory redimensiona a imagem inteira
+    para 224x224 usando interpolação bilinear. Por isso, não fazemos crop central
+    nem normalizamos os pixels aqui: o modelo MobileNetV2 já deve conter o
+    preprocess_input no próprio grafo e receber pixels RGB na faixa 0..255.
+    """
     image = image.convert("RGBA")
-     
     background = Image.new("RGBA", image.size, (255, 255, 255, 255))
-    image = Image.alpha_composite(background, image)
+    image = Image.alpha_composite(background, image).convert("RGB")
+    image = image.resize((224, 224), Image.Resampling.BILINEAR)
 
-    # Converte para RGB depois de tratar a transparência
-    image = image.convert("RGB")
-
-    image = crop_center_square(image)
-    image = image.resize(
-        (224, 224),
-        Image.Resampling.LANCZOS
-    )
-
-    image_array = np.array(image, dtype=np.float32)
-
+    image_array = np.asarray(image, dtype=np.float32)
     return np.expand_dims(image_array, axis=0)
 
 
+def _recognition_label(raw_name):
+    """Converte o nome da pasta de treino em um nome consumível pela PokéAPI."""
+    name = re.sub(r"^[0-9]+[-_]*", "", str(raw_name)).strip().lower()
+    name = name.replace(".", "").replace(" ", "-").replace("_", "-")
+
+    # Nomes especiais usados pela PokéAPI.
+    aliases = {
+        "mr-mime": "mr-mime",
+        "farfetchd": "farfetchd",
+        "mime-jr": "mime-jr",
+    }
+    return aliases.get(name, name)
+
 
 def predict(image):
-    image_array = prepare_image(image)
-    predictions = model.predict(image_array, verbose=0)[0]
-    top_indices = np.argsort(predictions)[-5:][::-1]
+    """Combina previsões da imagem original, espelhada e com luz levemente ajustada.
 
+    Todas as versões mantêm o enquadramento e a proporção da imagem: não há crop,
+    detecção de objeto nem centralização. A imagem original e a espelhada têm maior
+    peso; as variações suaves de brilho ajudam a reduzir a dependência da iluminação.
+    Isso é inferência em tempo de uso (TTA), sem treinar novamente o modelo.
+    """
+    image_array = prepare_image(image)
+    flipped_array = np.flip(image_array, axis=2).copy()
+
+    # Variações pequenas de brilho, sem alterar o enquadramento nem as telas do app.
+    original_darker = np.clip(image_array * 0.92, 0.0, 255.0).astype(np.float32)
+    original_brighter = np.clip(image_array * 1.08, 0.0, 255.0).astype(np.float32)
+    flipped_darker = np.flip(original_darker, axis=2).copy()
+    flipped_brighter = np.flip(original_brighter, axis=2).copy()
+
+    # Um único lote é mais eficiente que seis chamadas separadas ao modelo.
+    views = np.concatenate([
+        image_array,
+        flipped_array,
+        original_darker,
+        original_brighter,
+        flipped_darker,
+        flipped_brighter,
+    ], axis=0)
+    predictions = np.asarray(model.predict(views, verbose=0))
+
+    if predictions.ndim != 2 or predictions.shape[0] != 6:
+        raise ValueError(
+            "Formato inesperado de saída do modelo ao analisar as versões da imagem."
+        )
+
+    # A original e a espelhada somam 80% do peso; brilho ajustado soma 20%.
+    # Assim, as versões alteradas ajudam, mas não dominam a previsão principal.
+    raw_predictions = (
+        predictions[0] * 0.40
+        + predictions[1] * 0.40
+        + predictions[2] * 0.05
+        + predictions[3] * 0.05
+        + predictions[4] * 0.05
+        + predictions[5] * 0.05
+    )
+
+    if raw_predictions.ndim != 1:
+        raw_predictions = raw_predictions.reshape(-1)
+
+    if len(class_names) != len(raw_predictions):
+        raise ValueError(
+            f"O modelo retorna {len(raw_predictions)} classes, mas class_names.json "
+            f"contém {len(class_names)} nomes. A ordem e a quantidade de classes "
+            "precisam ser as mesmas usadas no treinamento."
+        )
+
+    if not np.all(np.isfinite(raw_predictions)):
+        raise ValueError("A IA retornou valores inválidos ao analisar a imagem.")
+
+    # A saída do modelo v2 é softmax. Só aplica softmax de contingência se a
+    # saída não for uma distribuição de probabilidades válida.
+    total = float(np.sum(raw_predictions))
+    looks_like_probabilities = (
+        np.all(raw_predictions >= 0.0)
+        and np.all(raw_predictions <= 1.0)
+        and np.isclose(total, 1.0, atol=1e-3)
+    )
+    if not looks_like_probabilities:
+        shifted = raw_predictions - np.max(raw_predictions)
+        exp_values = np.exp(shifted)
+        denominator = float(np.sum(exp_values))
+        if not np.isfinite(denominator) or denominator == 0:
+            raise ValueError("Não foi possível converter a saída da IA em probabilidades.")
+        raw_predictions = exp_values / denominator
+
+    top_indices = np.argsort(raw_predictions)[-5:][::-1]
     results = []
     for index in top_indices:
         results.append({
-            "name": class_names[index],
-            "confidence": float(predictions[index])
+            "name": _recognition_label(class_names[int(index)]),
+            "confidence": float(raw_predictions[int(index)])
         })
 
     return results
