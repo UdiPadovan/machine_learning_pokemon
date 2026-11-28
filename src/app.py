@@ -1,6 +1,7 @@
 import json
 import re
 import base64
+from io import BytesIO
 from pathlib import Path
 import numpy as np
 import requests
@@ -66,6 +67,7 @@ st.set_page_config(
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 
 
+@st.cache_data(show_spinner=False)
 def _image_search_roots():
     roots = []
     for base in (APP_DIR, PROJECT_DIR, BASE_DIR, Path.cwd()):
@@ -89,6 +91,7 @@ def _image_search_roots():
     return roots
 
 
+@st.cache_data(show_spinner=False)
 def _find_background_file(filename):
     """Busca o arquivo ignorando maiúsculas/minúsculas e a extensão."""
     requested = Path(filename)
@@ -110,18 +113,37 @@ def _find_background_file(filename):
     return candidates[0] if candidates else None
 
 
+@st.cache_data(show_spinner=False)
 def _image_data_uri(path):
-    if not path or not path.is_file():
+    """Converte fundos em WebP otimizado e guarda o resultado em cache.
+
+    Reduz o tamanho do CSS/HTML que transporta o fundo em Base64 sem alterar
+    os arquivos originais do projeto.
+    """
+    if not path:
         return ""
-    mime = {".jpg": "image/jpeg", ".jpeg": "image/jpeg",
-            ".png": "image/png", ".webp": "image/webp"}.get(path.suffix.lower(), "image/jpeg")
+
+    path = Path(path)
+    if not path.is_file():
+        return ""
+
     try:
-        encoded = base64.b64encode(path.read_bytes()).decode("ascii")
-        return f"data:{mime};base64,{encoded}"
-    except (OSError, PermissionError):
+        with Image.open(path) as source:
+            image = source.copy()
+            image.thumbnail((1920, 1080), Image.Resampling.LANCZOS)
+
+            # WebP costuma ser muito menor que PNG/JPEG para fundos fotográficos.
+            output = BytesIO()
+            if image.mode not in ("RGB", "RGBA"):
+                image = image.convert("RGBA" if "transparency" in image.info else "RGB")
+            image.save(output, format="WEBP", quality=84, method=4)
+            encoded = base64.b64encode(output.getvalue()).decode("ascii")
+            return f"data:image/webp;base64,{encoded}"
+    except (OSError, ValueError):
         return ""
 
 
+@st.cache_data(show_spinner=False)
 def load_bg_base64():
     for name in (
         "fundo_floresta.jpg", "fundo_floresta.png", "fundo_floresta.jpeg",
@@ -151,6 +173,7 @@ TYPE_BACKGROUNDS = {
 }
 
 
+@st.cache_data(show_spinner=False)
 def load_pokemon_background(types):
     selected_background = "fundo_floresta.jpg"
     for pokemon_type in (types or []):
@@ -225,14 +248,11 @@ def calculate_badge_count(total):
 
 
 
-def load_badge_image(filename, earned=True):
-
-    from pathlib import Path
-    from PIL import Image
-
+@st.cache_data(show_spinner=False)
+def _find_badge_path(filename):
+    """Localiza cada insígnia uma vez, inclusive em subpastas do projeto."""
     app_dir = Path(__file__).resolve().parent
     project_dir = app_dir.parent
-
     possible_paths = [
         app_dir / filename,
         project_dir / filename,
@@ -240,35 +260,31 @@ def load_badge_image(filename, earned=True):
         project_dir / "assets" / "image" / filename,
         project_dir / "data" / filename,
         project_dir / "data" / "insignias" / filename,
-        project_dir / "src" / "assets" / filename
+        project_dir / "src" / "assets" / filename,
     ]
 
-    image_path = next(
-        (path for path in possible_paths if path.is_file()),
-        None
-    )
-
-    # Procura também em subpastas do projeto
+    image_path = next((path for path in possible_paths if path.is_file()), None)
     if image_path is None:
-        image_path = next(
-            project_dir.rglob(filename),
-            None
-        )
+        try:
+            image_path = next(project_dir.rglob(filename), None)
+        except (OSError, PermissionError):
+            image_path = None
+    return image_path
 
+
+@st.cache_data(show_spinner=False)
+def load_badge_image(filename, earned=True):
+    image_path = _find_badge_path(filename)
     if image_path is None:
-        print(f"Insígnia não encontrada: {filename}")
         return None
 
     try:
-        img = Image.open(image_path).convert("RGBA")
-
+        with Image.open(image_path) as source:
+            img = source.convert("RGBA")
         if not earned:
             img = img.convert("L").convert("RGBA")
-
         return img
-
-    except Exception as e:
-        print(f"Erro ao abrir {image_path}: {e}")
+    except (OSError, ValueError):
         return None
 
 
@@ -338,11 +354,19 @@ def translate_pokedex_text(text):
 # ESTILIZAÇÃO CSS GLOBAL
 # ============================================================
 
+# Carrega as fontes sem @import (evita uma cadeia extra de requisições CSS).
+# Bootstrap Icons é carregado apenas no card HTML que realmente usa esses ícones.
+st.markdown(
+    """
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Outfit:wght@600;800;900&display=swap" rel="stylesheet">
+    """,
+    unsafe_allow_html=True,
+)
+
 st.markdown(f"""
 <style>
-
-    @import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Outfit:wght@600;800;900&display=swap');
-    @import url('https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css');
     
     h1, h2, h3 {{
         font-family: 'Press Start 2P', cursive !important;
@@ -964,11 +988,6 @@ if "team_selection" not in st.session_state:
 
 if "team_message" not in st.session_state:
     st.session_state.team_message = ""
-
-team_data = [
-    fetch_pokeapi_data(name)
-    for name in st.session_state.team
-]
 
 # ============================================================
 # CALLBACKS
